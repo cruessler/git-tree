@@ -1,0 +1,4 @@
+worktrees
+├── [FIXTURE]/checkout
+└── [FIXTURE]/other/checkout
+
