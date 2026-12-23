@@ -13,6 +13,7 @@ enum Node {
     Tree(Tree),
     Summary(Summary),
     Leaf(Leaf),
+    Unavailable(OsString),
 }
 
 #[derive(Debug)]
@@ -305,6 +306,9 @@ impl Node {
             Node::Tree(tree) => tree.to_tree(),
             Node::Summary(summary) => summary.to_tree(),
             Node::Leaf(leaf) => leaf.to_tree(),
+            Node::Unavailable(name) => {
+                termtree::Tree::new(format!("{} [unavailable]", name.to_string_lossy()))
+            }
         }
     }
 }
@@ -484,7 +488,7 @@ fn walk_path(path: &Path, depth: usize, args: &Args) -> Result<Option<Node>> {
 fn fallback(path: &Path, args: &Args) -> Result<Option<Node>> {
     let repo = gix::discover(path).with_context(|| {
         format!(
-            "no git repository found at {:?}, you might want to try running git-tree with \
+            "no Git repository found at {:?}, you might want to try running git-tree with \
          `--depth`, see `git-tree --help` for details",
             path
         )
@@ -493,12 +497,106 @@ fn fallback(path: &Path, args: &Args) -> Result<Option<Node>> {
     walk_repository(&repo, file_name(path), args)
 }
 
+struct Checkout {
+    /// The normalized path to the checkout, or its private Git directory if the
+    /// checkout path can't be read.
+    base: PathBuf,
+    repo: Option<Repository>,
+}
+
+fn collect_worktree_checkouts() -> Result<Vec<Checkout>> {
+    let cwd = std::env::current_dir()?;
+    let repo = gix::discover(&cwd).context("--worktrees requires a Git repository")?;
+    let main = if repo.kind() == gix::repository::Kind::LinkedWorkTree {
+        repo.main_repo()
+            .context("could not open the main repository")?
+    } else {
+        repo
+    };
+
+    let mut checkouts: Vec<_> = main
+        .worktrees()
+        .context("could not list linked worktrees")?
+        .into_iter()
+        .map(|proxy| {
+            let base = proxy.base().unwrap_or_else(|_| proxy.git_dir().to_owned());
+            let base = gix::path::normalize_saturating(base.into(), &cwd).into_owned();
+            let repo = proxy.into_repo().ok().filter(checkout_is_available);
+
+            Checkout { base, repo }
+        })
+        .collect();
+
+    if let Some(base) = main.workdir().map(Path::to_owned) {
+        let repo = Some(main).filter(checkout_is_available);
+
+        checkouts.push(Checkout { base, repo });
+    }
+
+    Ok(checkouts)
+}
+
+fn walk_worktrees(args: &Args) -> Result<Node> {
+    let checkouts = collect_worktree_checkouts()?;
+    let mut name_counts = BTreeMap::new();
+
+    for Checkout { base, .. } in &checkouts {
+        *name_counts.entry(file_name(base)).or_insert(0) += 1;
+    }
+
+    let mut root = Tree {
+        name: "worktrees".into(),
+        children: BTreeMap::new(),
+    };
+
+    for Checkout { base, repo } in &checkouts {
+        let mut name = file_name(base);
+        if name_counts[name] > 1 {
+            name = base.as_os_str();
+        }
+
+        let node = match repo {
+            Some(repo) => walk_repository(repo, name, args).with_context(|| {
+                format!("could not read status for worktree {}", base.display())
+            })?,
+            None => Some(Node::Unavailable(name.into())),
+        };
+
+        if let Some(node) = node {
+            root.add_node(node, name.into());
+        }
+    }
+
+    Ok(Node::Tree(root))
+}
+
+fn checkout_is_available(repo: &Repository) -> bool {
+    let Some(worktree) = repo.worktree() else {
+        return false;
+    };
+    if !worktree.dot_git_exists() || worktree.base().read_dir().is_err() {
+        return false;
+    }
+
+    // The checkout must still point to its registered Git directory, not
+    // merely to a repository (or even another worktree of this repository).
+    let Ok(opened) = gix::open(worktree.base()) else {
+        return false;
+    };
+    opened
+        .git_dir()
+        .canonicalize()
+        .ok()
+        .zip(repo.git_dir().canonicalize().ok())
+        .is_some_and(|(actual, expected)| actual == expected)
+}
+
 #[derive(Parser, Debug)]
 /// tree + git status: displays git status info in a tree
 ///
-/// git-tree searches for a git repository the same way git does, and displays
-/// a tree showing untracked and modified files. The tree's root is the
-/// repository's root. The tree's items are colored to indicate their status
+/// git-tree searches for a Git repository the same way git does, and displays
+/// a tree showing untracked and modified files. By default, the tree's root is
+/// the repository's root. The tree's items are colored to indicate their status
 /// (green: new, red: modified, blue: ignored). Changes to files in the index
 /// are shown in bold.
 ///
@@ -511,8 +609,29 @@ struct Args {
     all: bool,
 
     /// Recursively search for repositories up to <depth> levels deep
+    ///
+    /// `--depth` cannot be combined with `--worktrees`.
     #[arg(long, default_value = "0")]
     depth: usize,
+
+    /// Show the current repository's main and linked worktrees as a tree
+    ///
+    /// Run `git-tree --worktrees` from any checkout to see all worktrees under
+    /// a virtual `worktrees` root. Changes are relative to each checkout's own
+    /// root, even when you run the command from a subdirectory. Clean checkouts
+    /// are shown too. Registered checkouts are labeled `[unavailable]` if they
+    /// can't be opened (for example, on an unmounted drive) or no longer point
+    /// to their registered Git directory.
+    ///
+    /// When run from a linked checkout, the main checkout may be omitted if it
+    /// was created with `git init --separate-git-dir` and its location cannot
+    /// be determined from the shared Git directory.
+    ///
+    /// Use `--summary` for per-worktree diff stats, optionally with
+    /// `--only-show-changes` to hide summaries without line changes.
+    /// `--worktrees` cannot be combined with `--depth`.
+    #[arg(long, conflicts_with = "depth")]
+    worktrees: bool,
 
     /// Show only a summary containing the number of additions, deletions, and
     /// changed files
@@ -530,14 +649,18 @@ fn run() -> Result<()> {
 
     let path = Path::new(".");
 
-    let node = match walk_path(path, args.depth, &args)? {
-        node @ Some(_) => node,
-        None => fallback(path, &args)?,
+    let node = if args.worktrees {
+        Some(walk_worktrees(&args)?)
+    } else {
+        match walk_path(path, args.depth, &args)? {
+            node @ Some(_) => node,
+            None => fallback(path, &args)?,
+        }
     };
 
     match node {
         Some(root) => println!("{}", root.to_tree()),
-        _ => println!("no git repository found at {:?}", path),
+        _ => println!("no Git repository found at {:?}", path),
     }
 
     Ok(())
