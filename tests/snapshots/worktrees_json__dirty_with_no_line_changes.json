@@ -1,0 +1,20 @@
+{
+  "worktrees": [
+    {
+      "branch": null,
+      "deletions": 0,
+      "head": "[HEAD]",
+      "insertions": 0,
+      "path": "[FIXTURE]/detached",
+      "status": "dirty"
+    },
+    {
+      "branch": "main",
+      "deletions": 0,
+      "head": "[HEAD]",
+      "insertions": 0,
+      "path": "[FIXTURE]/primary",
+      "status": "dirty"
+    }
+  ]
+}

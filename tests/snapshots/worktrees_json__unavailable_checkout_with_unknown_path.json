@@ -1,0 +1,20 @@
+{
+  "worktrees": [
+    {
+      "branch": null,
+      "deletions": null,
+      "head": null,
+      "insertions": null,
+      "path": null,
+      "status": "unavailable"
+    },
+    {
+      "branch": "main",
+      "deletions": 0,
+      "head": "[HEAD]",
+      "insertions": 0,
+      "path": "[FIXTURE]/unknown-path-repo",
+      "status": "clean"
+    }
+  ]
+}
