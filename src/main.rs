@@ -7,6 +7,9 @@ use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs::ReadDir;
 use std::path::{Component, Components, Path, PathBuf};
+use std::process::ExitCode;
+
+mod worktree_json;
 
 #[derive(Debug)]
 enum Node {
@@ -25,6 +28,7 @@ struct Tree {
 #[derive(Debug)]
 struct Summary {
     name: OsString,
+    branch: OsString,
     stats: DiffStat,
 }
 
@@ -91,9 +95,8 @@ struct Leaf {
 
 // TODO:
 // `DiffStat` should differentiate between staged and unstaged changes.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct DiffStat {
-    branch: OsString,
     files_changed: usize,
     insertions: usize,
     deletions: usize,
@@ -149,22 +152,7 @@ impl TryFrom<&gix::Repository> for DiffStat {
     type Error = anyhow::Error;
 
     fn try_from(repo: &gix::Repository) -> std::result::Result<Self, Self::Error> {
-        let branch: OsString = match repo.head_name()? {
-            Some(name) => name
-                .shorten()
-                .to_os_str()
-                .to_owned()
-                .context("HEAD is not a direct reference")?
-                .into(),
-            None => "detached HEAD".into(),
-        };
-
-        let mut diff_stat = DiffStat {
-            branch,
-            files_changed: 0,
-            insertions: 0,
-            deletions: 0,
-        };
+        let mut diff_stat = DiffStat::default();
 
         let status = repo
             .status(gix::progress::Discard)?
@@ -172,96 +160,102 @@ impl TryFrom<&gix::Repository> for DiffStat {
         let iter = status.into_iter(None)?;
 
         for item in iter {
-            let item = item?;
-
-            // TODO:
-            // Check the implementation of `Diff::stats` to figure out what `git` does in each of
-            // the other cases. Add more tests in case some cases aren't covered yet.
-            match item {
-                gix::status::Item::IndexWorktree(item) => {
-                    // This yields changes that have not been staged yet.
-                    use gix::status::index_worktree::Item;
-
-                    match item {
-                        Item::Modification {
-                            entry, rela_path, ..
-                        } => {
-                            calculate_stats(
-                                repo,
-                                None,
-                                Some(entry.id),
-                                repo.workdir().map(ToOwned::to_owned),
-                                None,
-                                rela_path.as_ref(),
-                                &mut diff_stat,
-                            )?;
-                        }
-                        Item::DirectoryContents { .. } => {
-                            // TODO:
-                            // Double-check that this is what `git2` does.
-                            // Do nothing.
-                        }
-                        Item::Rewrite { .. } => {
-                            // TODO:
-                            // Double-check that this is what `git2` does.
-                            // Do nothing.
-                        }
-                    };
-                }
-                gix::status::Item::TreeIndex(change_ref) => {
-                    // This yields changes that have already been staged.
-                    use gix::diff::index::ChangeRef;
-
-                    match change_ref {
-                        ChangeRef::Addition { location, id, .. } => {
-                            calculate_stats(
-                                repo,
-                                None,
-                                None,
-                                None,
-                                Some(id.into_owned()),
-                                &location,
-                                &mut diff_stat,
-                            )?;
-                        }
-                        ChangeRef::Deletion { location, id, .. } => {
-                            calculate_stats(
-                                repo,
-                                None,
-                                Some(id.into_owned()),
-                                None,
-                                None,
-                                &location,
-                                &mut diff_stat,
-                            )?;
-                        }
-                        ChangeRef::Modification {
-                            location,
-                            previous_id,
-                            id,
-                            ..
-                        } => {
-                            calculate_stats(
-                                repo,
-                                None,
-                                Some(previous_id.into_owned()),
-                                None,
-                                Some(id.into_owned()),
-                                &location,
-                                &mut diff_stat,
-                            )?;
-                        }
-                        ChangeRef::Rewrite { .. } => {
-                            // TODO:
-                            // Double-check that this is what `git2` does.
-                            // Do nothing.
-                        }
-                    };
-                }
-            };
+            diff_stat.add_change(repo, item?)?;
         }
 
         Ok(diff_stat)
+    }
+}
+
+impl DiffStat {
+    fn add_change(&mut self, repo: &Repository, item: gix::status::Item) -> Result<()> {
+        // TODO:
+        // Check the implementation of `Diff::stats` to figure out what `git` does in each of
+        // the other cases. Add more tests in case some cases aren't covered yet.
+        match item {
+            gix::status::Item::IndexWorktree(item) => {
+                // This yields changes that have not been staged yet.
+                use gix::status::index_worktree::Item;
+
+                match item {
+                    Item::Modification {
+                        entry, rela_path, ..
+                    } => {
+                        calculate_stats(
+                            repo,
+                            None,
+                            Some(entry.id),
+                            repo.workdir().map(ToOwned::to_owned),
+                            None,
+                            rela_path.as_ref(),
+                            self,
+                        )?;
+                    }
+                    Item::DirectoryContents { .. } => {
+                        // TODO:
+                        // Double-check that this is what `git2` does.
+                        // Do nothing.
+                    }
+                    Item::Rewrite { .. } => {
+                        // TODO:
+                        // Double-check that this is what `git2` does.
+                        // Do nothing.
+                    }
+                };
+            }
+            gix::status::Item::TreeIndex(change_ref) => {
+                // This yields changes that have already been staged.
+                use gix::diff::index::ChangeRef;
+
+                match change_ref {
+                    ChangeRef::Addition { location, id, .. } => {
+                        calculate_stats(
+                            repo,
+                            None,
+                            None,
+                            None,
+                            Some(id.into_owned()),
+                            &location,
+                            self,
+                        )?;
+                    }
+                    ChangeRef::Deletion { location, id, .. } => {
+                        calculate_stats(
+                            repo,
+                            None,
+                            Some(id.into_owned()),
+                            None,
+                            None,
+                            &location,
+                            self,
+                        )?;
+                    }
+                    ChangeRef::Modification {
+                        location,
+                        previous_id,
+                        id,
+                        ..
+                    } => {
+                        calculate_stats(
+                            repo,
+                            None,
+                            Some(previous_id.into_owned()),
+                            None,
+                            Some(id.into_owned()),
+                            &location,
+                            self,
+                        )?;
+                    }
+                    ChangeRef::Rewrite { .. } => {
+                        // TODO:
+                        // Double-check that this is what `git2` does.
+                        // Do nothing.
+                    }
+                };
+            }
+        };
+
+        Ok(())
     }
 }
 
@@ -328,10 +322,7 @@ impl Summary {
         termtree::Tree::new(format!(
             "{} {} +{} -{} ({})",
             self.name.as_os_str().to_string_lossy(),
-            Fixed(244).paint(format!(
-                "[{}]",
-                self.stats.branch.as_os_str().to_string_lossy()
-            )),
+            Fixed(244).paint(format!("[{}]", self.branch.to_string_lossy())),
             Green.paint(format!("{}", self.stats.insertions)),
             Red.paint(format!("{}", self.stats.deletions)),
             Yellow.paint(format!("{}", self.stats.files_changed)),
@@ -423,6 +414,15 @@ fn file_name(path: &Path) -> &OsStr {
 }
 
 fn walk_summary(repo: &Repository, name: &OsStr, args: &Args) -> Result<Option<Node>> {
+    let branch = match repo.head_name()? {
+        Some(name) => name
+            .shorten()
+            .to_os_str()
+            .to_owned()
+            .context("HEAD is not a direct reference")?
+            .into(),
+        None => "detached HEAD".into(),
+    };
     let stats: DiffStat = repo.try_into()?;
 
     if args.only_show_changes && stats.insertions == 0 && stats.deletions == 0 {
@@ -431,6 +431,7 @@ fn walk_summary(repo: &Repository, name: &OsStr, args: &Args) -> Result<Option<N
 
     let summary = Summary {
         name: name.into(),
+        branch,
         stats,
     };
 
@@ -498,10 +499,30 @@ fn fallback(path: &Path, args: &Args) -> Result<Option<Node>> {
 }
 
 struct Checkout {
-    /// The normalized path to the checkout, or its private Git directory if the
-    /// checkout path can't be read.
-    base: PathBuf,
+    location: CheckoutLocation,
     repo: Option<Repository>,
+}
+
+enum CheckoutLocation {
+    /// The normalized path to the checkout.
+    Worktree(PathBuf),
+    /// The private Git directory used as a label when the checkout path is unknown.
+    GitDir(PathBuf),
+}
+
+impl CheckoutLocation {
+    fn label_path(&self) -> &Path {
+        match self {
+            Self::Worktree(path) | Self::GitDir(path) => path,
+        }
+    }
+
+    fn worktree_path(&self) -> Option<&Path> {
+        match self {
+            Self::Worktree(path) => Some(path),
+            Self::GitDir(_) => None,
+        }
+    }
 }
 
 fn collect_worktree_checkouts() -> Result<Vec<Checkout>> {
@@ -519,18 +540,27 @@ fn collect_worktree_checkouts() -> Result<Vec<Checkout>> {
         .context("could not list linked worktrees")?
         .into_iter()
         .map(|proxy| {
-            let base = proxy.base().unwrap_or_else(|_| proxy.git_dir().to_owned());
-            let base = gix::path::normalize_saturating(base.into(), &cwd).into_owned();
+            let location = match proxy.base() {
+                Ok(path) => CheckoutLocation::Worktree(
+                    gix::path::normalize_saturating(path.into(), &cwd).into_owned(),
+                ),
+                Err(_) => CheckoutLocation::GitDir(
+                    gix::path::normalize_saturating(proxy.git_dir().into(), &cwd).into_owned(),
+                ),
+            };
             let repo = proxy.into_repo().ok().filter(checkout_is_available);
 
-            Checkout { base, repo }
+            Checkout { location, repo }
         })
         .collect();
 
     if let Some(base) = main.workdir().map(Path::to_owned) {
         let repo = Some(main).filter(checkout_is_available);
 
-        checkouts.push(Checkout { base, repo });
+        checkouts.push(Checkout {
+            location: CheckoutLocation::Worktree(base),
+            repo,
+        });
     }
 
     Ok(checkouts)
@@ -540,8 +570,10 @@ fn walk_worktrees(args: &Args) -> Result<Node> {
     let checkouts = collect_worktree_checkouts()?;
     let mut name_counts = BTreeMap::new();
 
-    for Checkout { base, .. } in &checkouts {
-        *name_counts.entry(file_name(base)).or_insert(0) += 1;
+    for checkout in &checkouts {
+        *name_counts
+            .entry(file_name(checkout.location.label_path()))
+            .or_insert(0) += 1;
     }
 
     let mut root = Tree {
@@ -549,7 +581,8 @@ fn walk_worktrees(args: &Args) -> Result<Node> {
         children: BTreeMap::new(),
     };
 
-    for Checkout { base, repo } in &checkouts {
+    for Checkout { location, repo } in &checkouts {
+        let base = location.label_path();
         let mut name = file_name(base);
         if name_counts[name] > 1 {
             name = base.as_os_str();
@@ -642,19 +675,37 @@ struct Args {
     /// with --depth and --summary)
     #[arg(long)]
     only_show_changes: bool,
+
+    /// Output the worktree summary as JSON
+    ///
+    /// Requires `--worktrees` and `--summary`. Status is `clean`, `dirty`, or
+    /// `unavailable`. Dirty includes staged, unstaged, and untracked non-ignored
+    /// changes. A checkout can be dirty even when both `insertions` and
+    /// `deletions` are zero, for example if it only has untracked files. Line
+    /// counts exclude untracked files and are null if unavailable.
+    ///
+    /// Paths are absolute (or null if unknown). `branch` is null for detached
+    /// HEAD, and `head` is null for an unborn branch. Unavailable checkouts
+    /// have null branch, HEAD, and line counts.
+    ///
+    /// Cannot be combined with `--only-show-changes`.
+    #[arg(long, requires_all = ["worktrees", "summary"], conflicts_with = "only_show_changes")]
+    json: bool,
 }
 
-fn run() -> Result<()> {
-    let args = Args::parse();
+fn run_json() -> Result<()> {
+    worktree_json::write(&collect_worktree_checkouts()?)
+}
 
+fn run_text(args: &Args) -> Result<()> {
     let path = Path::new(".");
 
     let node = if args.worktrees {
-        Some(walk_worktrees(&args)?)
+        Some(walk_worktrees(args)?)
     } else {
-        match walk_path(path, args.depth, &args)? {
+        match walk_path(path, args.depth, args)? {
             node @ Some(_) => node,
-            None => fallback(path, &args)?,
+            None => fallback(path, args)?,
         }
     };
 
@@ -666,8 +717,20 @@ fn run() -> Result<()> {
     Ok(())
 }
 
-fn main() {
-    if let Err(err) = run() {
-        println!("{}", err);
+fn main() -> ExitCode {
+    let args = Args::parse();
+
+    if args.json {
+        if let Err(err) = run_json() {
+            eprintln!("{err:#}");
+
+            return ExitCode::FAILURE;
+        }
+    } else if let Err(err) = run_text(&args) {
+        // TODO:
+        // Report text-mode errors on stderr and exit with a nonzero status.
+        println!("{err}");
     }
+
+    ExitCode::SUCCESS
 }

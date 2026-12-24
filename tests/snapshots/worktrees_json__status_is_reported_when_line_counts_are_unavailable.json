@@ -1,0 +1,12 @@
+{
+  "worktrees": [
+    {
+      "branch": "main",
+      "deletions": null,
+      "head": "[HEAD]",
+      "insertions": null,
+      "path": "[FIXTURE]/missing-blob",
+      "status": "dirty"
+    }
+  ]
+}

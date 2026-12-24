@@ -1,0 +1,44 @@
+{
+  "worktrees": [
+    {
+      "branch": "clean-branch",
+      "deletions": 0,
+      "head": "[HEAD]",
+      "insertions": 0,
+      "path": "[FIXTURE]/clean",
+      "status": "clean"
+    },
+    {
+      "branch": "feature-branch",
+      "deletions": 0,
+      "head": "[HEAD]",
+      "insertions": 1,
+      "path": "[FIXTURE]/feature",
+      "status": "dirty"
+    },
+    {
+      "branch": null,
+      "deletions": null,
+      "head": null,
+      "insertions": null,
+      "path": "[FIXTURE]/missing",
+      "status": "unavailable"
+    },
+    {
+      "branch": "main",
+      "deletions": 0,
+      "head": "[HEAD]",
+      "insertions": 1,
+      "path": "[FIXTURE]/primary",
+      "status": "dirty"
+    },
+    {
+      "branch": null,
+      "deletions": null,
+      "head": null,
+      "insertions": null,
+      "path": "[FIXTURE]/replaced",
+      "status": "unavailable"
+    }
+  ]
+}

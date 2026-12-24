@@ -1,0 +1,12 @@
+{
+  "worktrees": [
+    {
+      "branch": "initial",
+      "deletions": 0,
+      "head": null,
+      "insertions": 0,
+      "path": "[FIXTURE]/unborn",
+      "status": "clean"
+    }
+  ]
+}
