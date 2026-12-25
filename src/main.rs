@@ -1,7 +1,8 @@
 use ansi_term::Colour::{Blue, Fixed, Green, Red, White, Yellow};
 use anyhow::{Context, Result};
 use clap::Parser;
-use gix::bstr::{BStr, ByteSlice};
+use gix::bstr::{BStr, BString, ByteSlice};
+use gix::status::Item;
 use gix::{ObjectId, Repository};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
@@ -21,6 +22,13 @@ enum Node {
 struct Tree {
     name: OsString,
     children: BTreeMap<OsString, Node>,
+}
+
+struct Summary {
+    branch: Option<BString>,
+    head: Option<ObjectId>,
+    dirty: bool,
+    stats: Result<DiffStat>,
 }
 
 // TODO:
@@ -133,22 +141,49 @@ fn calculate_stats(
     Ok(())
 }
 
-impl TryFrom<&gix::Repository> for DiffStat {
-    type Error = anyhow::Error;
+impl Summary {
+    fn from_repo(repo: &Repository) -> Result<Self> {
+        let head = repo.head()?;
+        let branch = head.referent_name().map(|name| name.shorten().to_owned());
+        let head = head.try_into_peeled_id()?.map(|id| id.detach());
 
-    fn try_from(repo: &gix::Repository) -> std::result::Result<Self, Self::Error> {
-        let mut diff_stat = DiffStat::default();
-
-        let status = repo
+        // Count untracked files when deciding whether the checkout is dirty,
+        // even if the user's Git configuration hides them. Override the setting
+        // in memory only.
+        let mut repo = repo.clone();
+        repo.config_snapshot_mut()
+            .set_raw_value("status.showUntrackedFiles", "normal")?;
+        let changes = repo
             .status(gix::progress::Discard)?
-            .untracked_files(gix::status::UntrackedFiles::None);
-        let iter = status.into_iter(None)?;
+            .index_worktree_submodules(Some(gix::status::Submodule::AsConfigured {
+                check_dirty: true,
+            }))
+            .into_iter(None)?;
 
-        for item in iter {
-            diff_stat.add_change(repo, item?)?;
+        let mut dirty = false;
+        let mut stats = Ok(DiffStat::default());
+        for item in changes {
+            let item = item?;
+            if matches!(&item, Item::IndexWorktree(change) if change.summary().is_none()) {
+                continue;
+            }
+            dirty = true;
+
+            // A diff error invalidates the counts, but not the status. Keep
+            // checking the remaining status items for errors.
+            if let Ok(diff) = &mut stats {
+                if let Err(err) = diff.add_change(&repo, item) {
+                    stats = Err(err);
+                }
+            }
         }
 
-        Ok(diff_stat)
+        Ok(Self {
+            branch,
+            head,
+            dirty,
+            stats,
+        })
     }
 }
 
@@ -374,16 +409,14 @@ fn file_name(path: &Path) -> &OsStr {
 }
 
 fn walk_summary(repo: &Repository, name: &OsStr, args: &Args) -> Result<Option<Node>> {
-    let branch: OsString = match repo.head_name()? {
-        Some(name) => name
-            .shorten()
-            .to_os_str()
-            .to_owned()
-            .context("HEAD is not a direct reference")?
-            .into(),
-        None => "detached HEAD".into(),
-    };
-    let stats: DiffStat = repo.try_into()?;
+    let summary = Summary::from_repo(repo)?;
+    let stats = summary.stats?;
+    let branch = summary
+        .branch
+        .map(|name| name.to_os_str().map(OsStr::to_owned))
+        .transpose()
+        .context("HEAD is not a direct reference")?
+        .unwrap_or_else(|| "detached HEAD".into());
 
     if args.only_show_changes && stats.insertions == 0 && stats.deletions == 0 {
         return Ok(None);

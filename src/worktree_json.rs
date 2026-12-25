@@ -1,7 +1,6 @@
-use crate::{Checkout, DiffStat};
+use crate::{Checkout, Summary};
 use anyhow::{Context, Result};
 use gix::bstr::ByteSlice;
-use gix::status::Item;
 use gix::Repository;
 use serde::Serialize;
 use std::io::{self, Write};
@@ -53,49 +52,23 @@ impl<'a> Worktree<'a> {
     }
 
     fn from_repo(path: Option<&'a Path>, repo: &Repository) -> Result<Self> {
-        let head = repo.head()?;
-        let branch = head
-            .referent_name()
-            .map(|name| name.shorten().to_str().map(str::to_owned))
+        let summary = Summary::from_repo(repo)?;
+        let branch = summary
+            .branch
+            .map(|name| name.to_str().map(str::to_owned))
             .transpose()
             .context("branch name is not valid UTF-8")?;
-        let head = head.try_into_peeled_id()?.map(|id| id.to_string());
-
-        // Count untracked files when deciding whether the checkout is dirty,
-        // even if the user's Git configuration hides them. Override the setting
-        // in memory only.
-        let mut repo = repo.clone();
-        repo.config_snapshot_mut()
-            .set_raw_value("status.showUntrackedFiles", "normal")?;
-        let mut status = WorktreeStatus::Clean;
-        let mut stats = Some(DiffStat::default());
-        let changes = repo
-            .status(gix::progress::Discard)?
-            .index_worktree_submodules(Some(gix::status::Submodule::AsConfigured {
-                check_dirty: true,
-            }))
-            .into_iter(None)?;
-
-        for item in changes {
-            let item = item?;
-            if matches!(&item, Item::IndexWorktree(change) if change.summary().is_none()) {
-                continue;
-            }
-            status = WorktreeStatus::Dirty;
-
-            // A diff error invalidates the counts, but not the status. Keep
-            // checking the remaining status items for errors.
-            if let Some(diff) = &mut stats {
-                if diff.add_change(&repo, item).is_err() {
-                    stats = None;
-                }
-            }
-        }
+        let stats = summary.stats.ok();
+        let status = if summary.dirty {
+            WorktreeStatus::Dirty
+        } else {
+            WorktreeStatus::Clean
+        };
 
         Ok(Self {
             path,
             branch,
-            head,
+            head: summary.head.map(|id| id.to_string()),
             status,
             insertions: stats.as_ref().map(|diff| diff.insertions),
             deletions: stats.as_ref().map(|diff| diff.deletions),
