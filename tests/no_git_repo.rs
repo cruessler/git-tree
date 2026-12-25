@@ -8,8 +8,12 @@ fn no_git_repo() -> gix_testtools::Result {
     Command::new(snapbox::cmd::cargo_bin!("git-tree"))
         .current_dir(empty_dir.path())
         .assert()
-        .success()
-        .stdout_eq(snapbox::file![_: TermSvg]);
+        .code(1)
+        .stdout_eq("")
+        .stderr_eq(
+            "no Git repository found at \".\", you might want to try running git-tree with \
+            `--depth`, see `git-tree --help` for details: [..]\n",
+        );
 
     Ok(())
 }
