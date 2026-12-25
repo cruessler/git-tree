@@ -726,9 +726,9 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     } else if let Err(err) = run_text(&args) {
-        // TODO:
-        // Report text-mode errors on stderr and exit with a nonzero status.
-        println!("{err}");
+        eprintln!("{err:#}");
+
+        return ExitCode::FAILURE;
     }
 
     ExitCode::SUCCESS
