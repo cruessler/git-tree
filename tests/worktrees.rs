@@ -31,6 +31,20 @@ mktest!(
 );
 
 #[test]
+fn summary_shows_dirty_checkouts_without_line_changes() -> gix_testtools::Result {
+    let path = gix_testtools::scripted_fixture_read_only("worktrees_json.sh")?;
+
+    Command::new(snapbox::cmd::cargo_bin!("git-tree"))
+        .current_dir(path.join("primary"))
+        .args(["--worktrees", "--summary"])
+        .assert()
+        .success()
+        .stdout_eq(snapbox::file![_: TermSvg]);
+
+    Ok(())
+}
+
+#[test]
 fn single_checkout() -> gix_testtools::Result {
     let path = gix_testtools::scripted_fixture_read_only("no_changes_depth.sh")?;
 

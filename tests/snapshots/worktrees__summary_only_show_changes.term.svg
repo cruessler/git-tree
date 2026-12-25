@@ -22,11 +22,11 @@
   <text xml:space="preserve" class="container fg">
     <tspan x="10px" y="28px"><tspan>worktrees</tspan>
 </tspan>
-    <tspan x="10px" y="46px"><tspan>├── feature </tspan><tspan class="fg-ansi256-244">[feature-branch]</tspan><tspan> +</tspan><tspan class="fg-green">1</tspan><tspan> -</tspan><tspan class="fg-red">0</tspan><tspan> (</tspan><tspan class="fg-yellow">1</tspan><tspan>)</tspan>
+    <tspan x="10px" y="46px"><tspan>├── feature </tspan><tspan class="fg-ansi256-244">[feature-branch]</tspan><tspan> ⚠️ +</tspan><tspan class="fg-green">1</tspan><tspan> -</tspan><tspan class="fg-red">0</tspan><tspan> (</tspan><tspan class="fg-yellow">1</tspan><tspan>)</tspan>
 </tspan>
     <tspan x="10px" y="64px"><tspan>├── missing [unavailable]</tspan>
 </tspan>
-    <tspan x="10px" y="82px"><tspan>├── primary </tspan><tspan class="fg-ansi256-244">[main]</tspan><tspan> +</tspan><tspan class="fg-green">1</tspan><tspan> -</tspan><tspan class="fg-red">0</tspan><tspan> (</tspan><tspan class="fg-yellow">1</tspan><tspan>)</tspan>
+    <tspan x="10px" y="82px"><tspan>├── primary </tspan><tspan class="fg-ansi256-244">[main]</tspan><tspan> ⚠️ +</tspan><tspan class="fg-green">1</tspan><tspan> -</tspan><tspan class="fg-red">0</tspan><tspan> (</tspan><tspan class="fg-yellow">1</tspan><tspan>)</tspan>
 </tspan>
     <tspan x="10px" y="100px"><tspan>└── replaced [unavailable]</tspan>
 </tspan>
