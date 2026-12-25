@@ -10,6 +10,8 @@ use std::fs::ReadDir;
 use std::path::{Component, Components, Path, PathBuf};
 use std::process::ExitCode;
 
+use crate::WalkOutcome::{FilteredOut, NotFound, Render};
+
 mod worktree_json;
 
 #[derive(Debug)]
@@ -55,6 +57,12 @@ enum Status {
     // We might want to consider moving this out of status at some point, converting calling code
     // to `Option<Status>` if that makes sense.
     Ignored,
+}
+
+enum WalkOutcome {
+    Render(Node),
+    FilteredOut,
+    NotFound,
 }
 
 impl From<gix::status::Item> for Status {
@@ -447,7 +455,11 @@ fn walk_directory(path: &Path, iter: ReadDir, depth: usize, args: &Args) -> Resu
         .filter_map(|entry| {
             walk_path(&entry.path(), depth - 1, args)
                 .ok()
-                .and_then(|child| child.map(|child| (child, entry.file_name())))
+                .and_then(|child| match child {
+                    Render(node) => Some((node, entry.file_name())),
+                    FilteredOut => None,
+                    NotFound => None,
+                })
         })
         .collect::<Vec<(Node, OsString)>>();
 
@@ -458,11 +470,12 @@ fn walk_directory(path: &Path, iter: ReadDir, depth: usize, args: &Args) -> Resu
     Ok(Node::Tree(tree))
 }
 
-fn walk_path(path: &Path, depth: usize, args: &Args) -> Result<Option<Node>> {
+fn walk_path(path: &Path, depth: usize, args: &Args) -> Result<WalkOutcome> {
     if path.is_dir() {
         match gix::open(path) {
             Ok(repo) => {
-                let node = walk_repository(&repo, file_name(path), args)?;
+                let node =
+                    walk_repository(&repo, file_name(path), args)?.map_or(FilteredOut, Render);
 
                 Ok(node)
             }
@@ -471,14 +484,14 @@ fn walk_path(path: &Path, depth: usize, args: &Args) -> Result<Option<Node>> {
                 if depth > 0 {
                     let node = walk_directory(path, path.read_dir()?, depth, args)?;
 
-                    Ok(Some(node))
+                    Ok(Render(node))
                 } else {
-                    Ok(None)
+                    Ok(NotFound)
                 }
             }
         }
     } else {
-        Ok(None)
+        Ok(NotFound)
     }
 }
 
@@ -703,14 +716,14 @@ fn run_text(args: &Args) -> Result<()> {
         Some(walk_worktrees(args)?)
     } else {
         match walk_path(path, args.depth, args)? {
-            node @ Some(_) => node,
-            None => fallback(path, args)?,
+            Render(node) => Some(node),
+            FilteredOut => None,
+            NotFound => fallback(path, args)?,
         }
     };
 
-    match node {
-        Some(root) => println!("{}", root.to_tree()),
-        _ => println!("no Git repository found at {:?}", path),
+    if let Some(root) = node {
+        println!("{}", root.to_tree());
     }
 
     Ok(())
