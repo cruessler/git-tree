@@ -14,22 +14,13 @@ mod worktree_json;
 #[derive(Debug)]
 enum Node {
     Tree(Tree),
-    Summary(Summary),
-    Leaf(Leaf),
-    Unavailable(OsString),
+    Leaf(String),
 }
 
 #[derive(Debug)]
 struct Tree {
     name: OsString,
     children: BTreeMap<OsString, Node>,
-}
-
-#[derive(Debug)]
-struct Summary {
-    name: OsString,
-    branch: OsString,
-    stats: DiffStat,
 }
 
 // TODO:
@@ -85,12 +76,6 @@ impl From<gix::status::Item> for Status {
             },
         }
     }
-}
-
-#[derive(Debug)]
-struct Leaf {
-    name: OsString,
-    status: Status,
 }
 
 // TODO:
@@ -260,12 +245,6 @@ impl DiffStat {
 }
 
 impl Tree {
-    fn add_leaf_at_path(&mut self, leaf: Leaf, path: &mut Components<'_>) {
-        let name = leaf.name.clone();
-
-        self.add_node_at_path(Node::Leaf(leaf), name, path);
-    }
-
     fn add_node_at_path(&mut self, node: Node, name: OsString, path: &mut Components<'_>) {
         match path.next() {
             Some(Component::Normal(dir)) => {
@@ -298,11 +277,7 @@ impl Node {
     fn to_tree(&self) -> termtree::Tree<String> {
         match self {
             Node::Tree(tree) => tree.to_tree(),
-            Node::Summary(summary) => summary.to_tree(),
-            Node::Leaf(leaf) => leaf.to_tree(),
-            Node::Unavailable(name) => {
-                termtree::Tree::new(format!("{} [unavailable]", name.to_string_lossy()))
-            }
+            Node::Leaf(label) => termtree::Tree::new(label.clone()),
         }
     }
 }
@@ -317,56 +292,41 @@ impl Tree {
     }
 }
 
-impl Summary {
-    fn to_tree(&self) -> termtree::Tree<String> {
-        termtree::Tree::new(format!(
-            "{} {} +{} -{} ({})",
-            self.name.as_os_str().to_string_lossy(),
-            Fixed(244).paint(format!("[{}]", self.branch.to_string_lossy())),
-            Green.paint(format!("{}", self.stats.insertions)),
-            Red.paint(format!("{}", self.stats.deletions)),
-            Yellow.paint(format!("{}", self.stats.files_changed)),
-        ))
-    }
-}
-
 // http://www.calmar.ws/vim/256-xterm-24bit-rgb-color-chart.html
-impl Leaf {
-    fn to_tree(&self) -> termtree::Tree<String> {
-        let style = match self.status {
-            Status::WorktreeModified => Red.normal(),
-            Status::IndexModified => Red.bold(),
-            Status::WorktreeAdded => Green.normal(),
-            Status::IndexAdded => Green.bold(),
-            Status::Ignored => Blue.normal(),
-            _ => White.normal(),
-        };
+fn file_label(name: &OsStr, status: Status) -> String {
+    let style = match status {
+        Status::WorktreeModified => Red.normal(),
+        Status::IndexModified => Red.bold(),
+        Status::WorktreeAdded => Green.normal(),
+        Status::IndexAdded => Green.bold(),
+        Status::Ignored => Blue.normal(),
+        _ => White.normal(),
+    };
 
-        let modifier_index = match self.status {
-            Status::IndexModified => "M",
-            Status::IndexAdded => "N",
-            Status::IndexRemoved => "D",
-            _ => "-",
-        };
+    let modifier_index = match status {
+        Status::IndexModified => "M",
+        Status::IndexAdded => "N",
+        Status::IndexRemoved => "D",
+        _ => "-",
+    };
 
-        let modifier_worktree = match self.status {
-            Status::WorktreeModified => "M",
-            Status::WorktreeAdded => "N",
-            // TODO:
-            // Mention "D" in help.
-            Status::WorktreeRemoved => "D",
-            _ => "-",
-        };
+    let modifier_worktree = match status {
+        Status::WorktreeModified => "M",
+        Status::WorktreeAdded => "N",
+        // TODO:
+        // Mention "D" in help.
+        Status::WorktreeRemoved => "D",
+        _ => "-",
+    };
 
-        let gray = Fixed(244).normal();
+    let gray = Fixed(244).normal();
 
-        termtree::Tree::new(format!(
-            "{}{} {}",
-            gray.paint(modifier_index),
-            gray.paint(modifier_worktree),
-            style.paint(format!("{}", self.name.as_os_str().to_string_lossy()))
-        ))
-    }
+    format!(
+        "{}{} {}",
+        gray.paint(modifier_index),
+        gray.paint(modifier_worktree),
+        style.paint(name.to_string_lossy())
+    )
 }
 
 fn walk_repository(repo: &Repository, name: &OsStr, args: &Args) -> Result<Option<Node>> {
@@ -396,12 +356,12 @@ fn walk_entries(repo: &Repository, name: &OsStr, args: &Args) -> Result<Option<N
             let parent_path = path.parent();
 
             if let Some(parent_path) = parent_path {
-                let leaf = Leaf {
-                    name: file_name.into(),
-                    status: item.clone().into(),
-                };
-
-                root.add_leaf_at_path(leaf, &mut parent_path.components());
+                let label = file_label(file_name, status);
+                root.add_node_at_path(
+                    Node::Leaf(label),
+                    file_name.into(),
+                    &mut parent_path.components(),
+                );
             }
         }
     }
@@ -414,7 +374,7 @@ fn file_name(path: &Path) -> &OsStr {
 }
 
 fn walk_summary(repo: &Repository, name: &OsStr, args: &Args) -> Result<Option<Node>> {
-    let branch = match repo.head_name()? {
+    let branch: OsString = match repo.head_name()? {
         Some(name) => name
             .shorten()
             .to_os_str()
@@ -429,13 +389,15 @@ fn walk_summary(repo: &Repository, name: &OsStr, args: &Args) -> Result<Option<N
         return Ok(None);
     }
 
-    let summary = Summary {
-        name: name.into(),
-        branch,
-        stats,
-    };
-
-    Ok(Some(Node::Summary(summary)))
+    let label = format!(
+        "{} {} +{} -{} ({})",
+        name.to_string_lossy(),
+        Fixed(244).paint(format!("[{}]", branch.to_string_lossy())),
+        Green.paint(format!("{}", stats.insertions)),
+        Red.paint(format!("{}", stats.deletions)),
+        Yellow.paint(format!("{}", stats.files_changed)),
+    );
+    Ok(Some(Node::Leaf(label)))
 }
 
 fn walk_directory(path: &Path, iter: ReadDir, depth: usize, args: &Args) -> Result<Node> {
@@ -592,7 +554,10 @@ fn walk_worktrees(args: &Args) -> Result<Node> {
             Some(repo) => walk_repository(repo, name, args).with_context(|| {
                 format!("could not read status for worktree {}", base.display())
             })?,
-            None => Some(Node::Unavailable(name.into())),
+            None => Some(Node::Leaf(format!(
+                "{} [unavailable]",
+                name.to_string_lossy()
+            ))),
         };
 
         if let Some(node) = node {
