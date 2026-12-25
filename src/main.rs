@@ -423,9 +423,10 @@ fn walk_summary(repo: &Repository, name: &OsStr, args: &Args) -> Result<Option<N
     }
 
     let label = format!(
-        "{} {} +{} -{} ({})",
+        "{} {} {} +{} -{} ({})",
         name.to_string_lossy(),
         Fixed(244).paint(format!("[{}]", branch.to_string_lossy())),
+        if summary.dirty { "⚠️" } else { "✅" },
         Green.paint(format!("{}", stats.insertions)),
         Red.paint(format!("{}", stats.deletions)),
         Yellow.paint(format!("{}", stats.files_changed)),
