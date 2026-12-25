@@ -3,6 +3,7 @@
     .fg { fill: #AAAAAA }
     .bg { fill: #000000 }
     .fg-ansi256-244 { fill: #808080 }
+    .fg-green { fill: #00AA00 }
     .fg-red { fill: #AA0000 }
     .container {
       padding: 0 10px;
@@ -25,7 +26,7 @@
 </tspan>
     <tspan x="10px" y="64px"><tspan>├── </tspan><tspan class="fg-ansi256-244">-</tspan><tspan class="fg-ansi256-244">M</tspan><tspan> </tspan><tspan class="fg-red">2.txt</tspan>
 </tspan>
-    <tspan x="10px" y="82px"><tspan>├── </tspan><tspan class="fg-ansi256-244">-</tspan><tspan class="fg-ansi256-244">M</tspan><tspan> </tspan><tspan class="fg-red">5.txt</tspan>
+    <tspan x="10px" y="82px"><tspan>├── </tspan><tspan class="fg-ansi256-244">N</tspan><tspan class="fg-ansi256-244">M</tspan><tspan> </tspan><tspan class="fg-green bold">5.txt</tspan>
 </tspan>
     <tspan x="10px" y="100px"><tspan>└── a</tspan>
 </tspan>
