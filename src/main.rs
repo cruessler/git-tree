@@ -143,14 +143,14 @@ fn calculate_stats(
     )?;
 
     resource_cache.set_resource(
-        old_id.unwrap_or_else(|| repo.object_hash().null()),
+        old_id,
         gix::object::tree::EntryKind::Blob,
         path,
         gix::diff::blob::ResourceKind::OldOrSource,
         &repo.objects,
     )?;
     resource_cache.set_resource(
-        new_id.unwrap_or_else(|| repo.object_hash().null()),
+        new_id,
         gix::object::tree::EntryKind::Blob,
         path,
         gix::diff::blob::ResourceKind::NewOrDestination,
@@ -575,17 +575,17 @@ fn collect_worktree_checkouts() -> Result<Vec<Checkout>> {
         .map(|proxy| {
             let location = match proxy.base() {
                 Ok(path) => CheckoutLocation::Worktree(
-                    gix::path::normalize_saturating(path.into(), &cwd).into_owned(),
+                    gix::path::normalize_saturating(path.into(), &cwd)?.into_owned(),
                 ),
                 Err(_) => CheckoutLocation::GitDir(
-                    gix::path::normalize_saturating(proxy.git_dir().into(), &cwd).into_owned(),
+                    gix::path::normalize_saturating(proxy.git_dir().into(), &cwd)?.into_owned(),
                 ),
             };
             let repo = proxy.into_repo().ok().filter(checkout_is_available);
 
-            Checkout { location, repo }
+            Ok(Checkout { location, repo })
         })
-        .collect();
+        .collect::<Result<_>>()?;
 
     if let Some(base) = main.workdir().map(Path::to_owned) {
         let repo = Some(main).filter(checkout_is_available);
