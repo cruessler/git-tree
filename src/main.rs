@@ -36,7 +36,11 @@ struct Summary {
 // TODO:
 // Either rename some variants to match `git2::Status` variants or add docs on how they are
 // related.
-#[derive(Debug)]
+//
+// TODO:
+// Separate change kind (removed, added, modified) from comparison side (index, worktree). Decide
+// what to do with intent-to-add and conflicts separately.
+#[derive(Clone, Copy, Debug)]
 enum Status {
     WorktreeRemoved,
     WorktreeAdded,
@@ -59,14 +63,33 @@ enum Status {
     Ignored,
 }
 
+#[derive(Default)]
+struct FileStatus {
+    staged: Option<Status>,
+    unstaged: Option<Status>,
+    ignored: bool,
+}
+
+impl FileStatus {
+    fn add_status(&mut self, status: Status) {
+        match status {
+            Status::IndexRemoved | Status::IndexAdded | Status::IndexModified => {
+                self.staged = Some(status);
+            }
+            Status::Ignored => self.ignored = true,
+            _ => self.unstaged = Some(status),
+        }
+    }
+}
+
 enum WalkOutcome {
     Render(Node),
     FilteredOut,
     NotFound,
 }
 
-impl From<gix::status::Item> for Status {
-    fn from(item: gix::status::Item) -> Self {
+impl From<&gix::status::Item> for Status {
+    fn from(item: &gix::status::Item) -> Self {
         use gix::diff::index::ChangeRef;
         use gix::status::index_worktree::iter::Summary;
 
@@ -336,29 +359,29 @@ impl Tree {
 }
 
 // http://www.calmar.ws/vim/256-xterm-24bit-rgb-color-chart.html
-fn file_label(name: &OsStr, status: Status) -> String {
-    let style = match status {
-        Status::WorktreeModified => Red.normal(),
-        Status::IndexModified => Red.bold(),
-        Status::WorktreeAdded => Green.normal(),
-        Status::IndexAdded => Green.bold(),
-        Status::Ignored => Blue.normal(),
+fn file_label(name: &OsStr, status: &FileStatus) -> String {
+    let style = match status.staged.or(status.unstaged) {
+        Some(Status::WorktreeModified) => Red.normal(),
+        Some(Status::IndexModified) => Red.bold(),
+        Some(Status::WorktreeAdded) => Green.normal(),
+        Some(Status::IndexAdded) => Green.bold(),
+        None if status.ignored => Blue.normal(),
         _ => White.normal(),
     };
 
-    let modifier_index = match status {
-        Status::IndexModified => "M",
-        Status::IndexAdded => "N",
-        Status::IndexRemoved => "D",
+    let modifier_index = match status.staged {
+        Some(Status::IndexModified) => "M",
+        Some(Status::IndexAdded) => "N",
+        Some(Status::IndexRemoved) => "D",
         _ => "-",
     };
 
-    let modifier_worktree = match status {
-        Status::WorktreeModified => "M",
-        Status::WorktreeAdded => "N",
+    let modifier_worktree = match status.unstaged {
+        Some(Status::WorktreeModified) => "M",
+        Some(Status::WorktreeAdded) => "N",
         // TODO:
         // Mention "D" in help.
-        Status::WorktreeRemoved => "D",
+        Some(Status::WorktreeRemoved) => "D",
         _ => "-",
     };
 
@@ -382,30 +405,31 @@ fn walk_repository(repo: &Repository, name: &OsStr, args: &Args) -> Result<Optio
 
 fn walk_entries(repo: &Repository, name: &OsStr, args: &Args) -> Result<Option<Node>> {
     let status = repo.status(gix::progress::Discard)?;
+    let mut files: BTreeMap<PathBuf, FileStatus> = BTreeMap::new();
+
+    for item in status.into_iter(Vec::new())? {
+        let item = item?;
+        let status = Status::from(&item);
+
+        if args.all || !matches!(status, Status::Ignored) {
+            let path = PathBuf::from(item.location().to_os_str()?);
+            files.entry(path).or_default().add_status(status);
+        }
+    }
 
     let mut root = Tree {
         name: name.into(),
         children: BTreeMap::new(),
     };
 
-    for item in status.into_iter(Vec::new())? {
-        let item = item?;
-        let status = item.clone().into();
-
-        if args.all || !matches!(status, Status::Ignored) {
-            let path = Path::new(item.location().to_os_str()?);
-            let file_name = file_name(path);
-
-            let parent_path = path.parent();
-
-            if let Some(parent_path) = parent_path {
-                let label = file_label(file_name, status);
-                root.add_node_at_path(
-                    Node::Leaf(label),
-                    file_name.into(),
-                    &mut parent_path.components(),
-                );
-            }
+    for (path, status) in files {
+        if let Some(parent_path) = path.parent() {
+            let name = file_name(&path);
+            root.add_node_at_path(
+                Node::Leaf(file_label(name, &status)),
+                name.into(),
+                &mut parent_path.components(),
+            );
         }
     }
 
@@ -745,4 +769,30 @@ fn main() -> ExitCode {
     }
 
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_label_shows_staged_and_unstaged_changes_in_either_order() {
+        let expected = format!(
+            "{}{} {}",
+            Fixed(244).paint("N"),
+            Fixed(244).paint("M"),
+            Green.bold().paint("5.txt"),
+        );
+
+        for changes in [
+            [Status::IndexAdded, Status::WorktreeModified],
+            [Status::WorktreeModified, Status::IndexAdded],
+        ] {
+            let mut status = FileStatus::default();
+            for change in changes {
+                status.add_status(change);
+            }
+            assert_eq!(file_label(OsStr::new("5.txt"), &status), expected);
+        }
+    }
 }
