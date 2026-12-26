@@ -6,7 +6,6 @@ use gix::status::Item;
 use gix::{ObjectId, Repository};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
-use std::fs::ReadDir;
 use std::path::{Component, Components, Path, PathBuf};
 use std::process::ExitCode;
 
@@ -471,29 +470,23 @@ fn walk_summary(repo: &Repository, name: &OsStr, args: &Args) -> Result<Option<N
     Ok(Some(Node::Leaf(label)))
 }
 
-fn walk_directory(path: &Path, iter: ReadDir, depth: usize, args: &Args) -> Result<Node> {
+fn walk_directory(path: &Path, depth: usize, args: &Args) -> Result<Node> {
     let mut tree = Tree {
         name: file_name(path).into(),
         children: BTreeMap::new(),
     };
 
-    let directories = iter.filter_map(|e| e.ok()).collect::<Vec<_>>();
+    let format_context = || format!("could not scan directory: {path:?}");
 
-    let new_entries = directories
-        .iter()
-        .filter_map(|entry| {
-            walk_path(&entry.path(), depth - 1, args)
-                .ok()
-                .and_then(|child| match child {
-                    Render(node) => Some((node, entry.file_name())),
-                    FilteredOut => None,
-                    NotFound => None,
-                })
-        })
-        .collect::<Vec<(Node, OsString)>>();
+    for entry in path.read_dir().with_context(format_context)? {
+        let entry = entry.with_context(format_context)?;
+        let child_path = entry.path();
 
-    for (node, file_name) in new_entries {
-        tree.add_node(node, file_name)
+        if let Render(node) = walk_path(&child_path, depth - 1, args)
+            .with_context(|| format!("could not scan child: {child_path:?}"))?
+        {
+            tree.add_node(node, entry.file_name());
+        }
     }
 
     Ok(Node::Tree(tree))
@@ -511,7 +504,7 @@ fn walk_path(path: &Path, depth: usize, args: &Args) -> Result<WalkOutcome> {
 
             _ => {
                 if depth > 0 {
-                    let node = walk_directory(path, path.read_dir()?, depth, args)?;
+                    let node = walk_directory(path, depth, args)?;
 
                     Ok(Render(node))
                 } else {

@@ -40,3 +40,26 @@ mktest!(
     "additions_deletions_depth",
     vec!["--summary", "--depth", "1"]
 );
+
+#[test]
+fn status_error_in_child_fails_depth_scan() -> gix_testtools::Result {
+    let fixture = gix_testtools::scripted_fixture_writable("no_changes_depth.sh")?;
+    std::fs::write(fixture.path().join("second/.git/index"), [0; 128])?;
+
+    let result = Command::new(snapbox::cmd::cargo_bin!("git-tree"))
+        .current_dir(fixture.path())
+        .args(["--summary", "--depth", "1"])
+        .assert()
+        .code(1)
+        .stdout_eq("");
+    let stderr = std::str::from_utf8(&result.get_output().stderr)?;
+
+    assert!(
+        stderr
+            .lines()
+            .any(|line| line.contains("could not scan") && line.contains("second")),
+        "{stderr}"
+    );
+
+    Ok(())
+}
