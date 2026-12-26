@@ -502,7 +502,7 @@ fn walk_path(path: &Path, depth: usize, args: &Args) -> Result<WalkOutcome> {
                 Ok(node)
             }
 
-            _ => {
+            Err(err) if err.is_not_found() => {
                 if depth > 0 {
                     let node = walk_directory(path, depth, args)?;
 
@@ -510,6 +510,9 @@ fn walk_path(path: &Path, depth: usize, args: &Args) -> Result<WalkOutcome> {
                 } else {
                     Ok(NotFound)
                 }
+            }
+            Err(err) => {
+                Err(err).with_context(|| format!("could not open Git repository at {path:?}"))
             }
         }
     } else {
