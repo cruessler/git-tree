@@ -29,17 +29,25 @@ mktest!(
     summary_only_show_changes,
     ["--worktrees", "--summary", "--only-show-changes"]
 );
+mktest!(
+    summary_only_show_dirty,
+    ["--worktrees", "--summary", "--only-show-dirty"]
+);
 
 #[test]
 fn summary_shows_dirty_checkouts_without_line_changes() -> gix_testtools::Result {
     let path = gix_testtools::scripted_fixture_read_only("worktrees_json.sh")?;
 
-    Command::new(snapbox::cmd::cargo_bin!("git-tree"))
-        .current_dir(path.join("primary"))
-        .args(["--worktrees", "--summary"])
-        .assert()
-        .success()
-        .stdout_eq(snapbox::file![_: TermSvg]);
+    let expected = snapbox::file![_: TermSvg];
+
+    for filter in [None, Some("--only-show-dirty")] {
+        Command::new(snapbox::cmd::cargo_bin!("git-tree"))
+            .current_dir(path.join("primary"))
+            .args(["--worktrees", "--summary"].into_iter().chain(filter))
+            .assert()
+            .success()
+            .stdout_eq(&expected);
+    }
 
     Ok(())
 }

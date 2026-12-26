@@ -38,13 +38,15 @@ fn filtered_summary_is_silent() -> gix_testtools::Result {
     let path = gix_testtools::scripted_fixture_read_only("worktrees.sh")?;
 
     for cwd in ["clean", "clean/src"] {
-        Command::new(snapbox::cmd::cargo_bin!("git-tree"))
-            .current_dir(path.join(cwd))
-            .args(["--summary", "--only-show-changes"])
-            .assert()
-            .success()
-            .stdout_eq("")
-            .stderr_eq("");
+        for filter in ["--only-show-changes", "--only-show-dirty"] {
+            Command::new(snapbox::cmd::cargo_bin!("git-tree"))
+                .current_dir(path.join(cwd))
+                .args(["--summary", filter])
+                .assert()
+                .success()
+                .stdout_eq("")
+                .stderr_eq("");
+        }
     }
 
     Ok(())

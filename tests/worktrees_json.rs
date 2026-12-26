@@ -114,32 +114,6 @@ fn status_is_reported_when_line_counts_are_unavailable() -> gix_testtools::Resul
 }
 
 #[test]
-fn invalid_flag_combinations() -> gix_testtools::Result {
-    let path = gix_testtools::tempfile::tempdir()?;
-
-    for (args, expected) in [
-        (&["--json", "--worktrees"][..], "--summary"),
-        (&["--json", "--summary"][..], "--worktrees"),
-        (
-            &["--json", "--worktrees", "--summary", "--only-show-changes"][..],
-            "--only-show-changes",
-        ),
-    ] {
-        let result = Command::new(snapbox::cmd::cargo_bin!("git-tree"))
-            .current_dir(path.path())
-            .args(args)
-            .assert()
-            .code(2)
-            .stdout_eq("");
-        let stderr = std::str::from_utf8(&result.get_output().stderr)?;
-
-        assert!(stderr.contains(expected), "{stderr}");
-    }
-
-    Ok(())
-}
-
-#[test]
 fn status_errors_do_not_produce_partial_json() -> gix_testtools::Result {
     let fixture = gix_testtools::scripted_fixture_writable("worktrees.sh")?;
     let primary = fixture.path().join("primary");

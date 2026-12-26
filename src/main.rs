@@ -442,6 +442,11 @@ fn file_name(path: &Path) -> &OsStr {
 
 fn walk_summary(repo: &Repository, name: &OsStr, args: &Args) -> Result<Option<Node>> {
     let summary = Summary::from_repo(repo)?;
+
+    if args.only_show_dirty && !summary.dirty {
+        return Ok(None);
+    }
+
     let stats = summary.stats?;
     let branch = summary
         .branch
@@ -697,7 +702,8 @@ struct Args {
     /// be determined from the shared Git directory.
     ///
     /// Use `--summary` for per-worktree diff stats, optionally with
-    /// `--only-show-changes` to hide summaries without line changes.
+    /// `--only-show-dirty` to hide clean checkouts or `--only-show-changes`
+    /// to hide summaries without line changes.
     /// `--worktrees` cannot be combined with `--depth`.
     #[arg(long, conflicts_with = "depth")]
     worktrees: bool,
@@ -707,10 +713,19 @@ struct Args {
     #[arg(short, long)]
     summary: bool,
 
-    /// Only show repositories that contains changes (useful in combination
-    /// with --depth and --summary)
-    #[arg(long)]
+    /// Only show summaries with inserted or deleted lines.
+    ///
+    /// Requires `--summary` and can be useful in combination with `--depth`.
+    #[arg(long, requires = "summary")]
     only_show_changes: bool,
+
+    /// Only show summaries for dirty checkouts, even when they have no inserted
+    /// or deleted lines. Unavailable worktrees are shown regardless.
+    ///
+    /// Can only be used with `--summary`. Cannot be combined with
+    /// `--only-show-changes` or `--json`.
+    #[arg(long, requires = "summary", conflicts_with = "only_show_changes")]
+    only_show_dirty: bool,
 
     /// Output the worktree summary as JSON
     ///
@@ -724,8 +739,8 @@ struct Args {
     /// HEAD, and `head` is null for an unborn branch. Unavailable checkouts
     /// have null branch, HEAD, and line counts.
     ///
-    /// Cannot be combined with `--only-show-changes`.
-    #[arg(long, requires_all = ["worktrees", "summary"], conflicts_with = "only_show_changes")]
+    /// Cannot be combined with `--only-show-changes` or `--only-show-dirty`.
+    #[arg(long, requires_all = ["worktrees", "summary"], conflicts_with_all = ["only_show_changes", "only_show_dirty"])]
     json: bool,
 }
 
@@ -774,6 +789,37 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_invalid_flag_combinations() {
+        use clap::error::ErrorKind::{self, ArgumentConflict, MissingRequiredArgument};
+
+        let cases: &[(&[&str], ErrorKind)] = &[
+            (&["--only-show-changes"], MissingRequiredArgument),
+            (&["--only-show-dirty"], MissingRequiredArgument),
+            (&["--json", "--worktrees"], MissingRequiredArgument),
+            (&["--json", "--summary"], MissingRequiredArgument),
+            (
+                &["--summary", "--only-show-dirty", "--only-show-changes"],
+                ArgumentConflict,
+            ),
+            (
+                &["--json", "--worktrees", "--summary", "--only-show-changes"],
+                ArgumentConflict,
+            ),
+            (
+                &["--json", "--worktrees", "--summary", "--only-show-dirty"],
+                ArgumentConflict,
+            ),
+        ];
+
+        for &(flags, expected) in cases {
+            let argv = std::iter::once("git-tree").chain(flags.iter().copied());
+            let err = Args::try_parse_from(argv).expect_err("invalid flags should be rejected");
+
+            assert_eq!(err.kind(), expected, "flags: {flags:?}");
+        }
+    }
 
     #[test]
     fn file_label_shows_staged_and_unstaged_changes_in_either_order() {
