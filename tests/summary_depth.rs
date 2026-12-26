@@ -42,6 +42,28 @@ mktest!(
 );
 
 #[test]
+fn open_error_in_child_fails_depth_scan() -> gix_testtools::Result {
+    let fixture = gix_testtools::scripted_fixture_writable("no_changes_depth.sh")?;
+    std::fs::write(fixture.path().join("second/.git/config"), "[core\n")?;
+
+    let result = Command::new(snapbox::cmd::cargo_bin!("git-tree"))
+        .current_dir(fixture.path())
+        .args(["--summary", "--depth", "1"])
+        .assert()
+        .code(1)
+        .stdout_eq("");
+    let stderr = std::str::from_utf8(&result.get_output().stderr)?;
+
+    let child = std::path::Path::new(".").join("second");
+    assert!(
+        stderr.contains(&format!("could not open Git repository at {child:?}")),
+        "{stderr}"
+    );
+
+    Ok(())
+}
+
+#[test]
 fn status_error_in_child_fails_depth_scan() -> gix_testtools::Result {
     let fixture = gix_testtools::scripted_fixture_writable("no_changes_depth.sh")?;
     std::fs::write(fixture.path().join("second/.git/index"), [0; 128])?;
