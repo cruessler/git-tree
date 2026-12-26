@@ -17,3 +17,19 @@ fn no_git_repo() -> gix_testtools::Result {
 
     Ok(())
 }
+
+#[test]
+fn no_git_repo_with_depth() -> gix_testtools::Result {
+    let dir = tempdir()?;
+    std::fs::create_dir(dir.path().join("plain"))?;
+
+    Command::new(snapbox::cmd::cargo_bin!("git-tree"))
+        .current_dir(dir.path())
+        .args(["--depth", "1"])
+        .assert()
+        .success()
+        .stdout_eq(".\n\n")
+        .stderr_eq("");
+
+    Ok(())
+}
