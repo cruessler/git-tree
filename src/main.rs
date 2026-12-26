@@ -37,29 +37,17 @@ struct Summary {
 // related.
 //
 // TODO:
-// Separate change kind (removed, added, modified) from comparison side (index, worktree). Decide
-// what to do with intent-to-add and conflicts separately.
+// Decide what to do with intent-to-add and conflicts.
 #[derive(Clone, Copy, Debug)]
 enum Status {
-    WorktreeRemoved,
-    WorktreeAdded,
-    WorktreeModified,
-    IndexRemoved,
-    IndexAdded,
-    IndexModified,
+    Removed,
+    Added,
+    Modified,
     TypeChange,
     Renamed,
     Copied,
     IntentToAdd,
     Conflict,
-
-    // TODO:
-    // Is this the correct name? This is currently used to reflect `item.summary(): Option<Status>
-    // == None`.
-    //
-    // We might want to consider moving this out of status at some point, converting calling code
-    // to `Option<Status>` if that makes sense.
-    Ignored,
 }
 
 #[derive(Default)]
@@ -70,13 +58,11 @@ struct FileStatus {
 }
 
 impl FileStatus {
-    fn add_status(&mut self, status: Status) {
-        match status {
-            Status::IndexRemoved | Status::IndexAdded | Status::IndexModified => {
-                self.staged = Some(status);
-            }
-            Status::Ignored => self.ignored = true,
-            _ => self.unstaged = Some(status),
+    fn update_status(&mut self, status_update: StatusUpdate) {
+        match status_update {
+            StatusUpdate::Staged(status) => self.staged = Some(status),
+            StatusUpdate::Unstaged(status) => self.unstaged = Some(status),
+            StatusUpdate::NoChange => self.ignored = true,
         }
     }
 }
@@ -87,31 +73,38 @@ enum WalkOutcome {
     NotFound,
 }
 
-impl From<&gix::status::Item> for Status {
+#[derive(Copy, Clone)]
+enum StatusUpdate {
+    Staged(Status),
+    Unstaged(Status),
+    NoChange,
+}
+
+impl From<&gix::status::Item> for StatusUpdate {
     fn from(item: &gix::status::Item) -> Self {
         use gix::diff::index::ChangeRef;
         use gix::status::index_worktree::iter::Summary;
 
         match item {
             gix::status::Item::IndexWorktree(item) => match item.summary() {
-                Some(summary) => match summary {
-                    Summary::Removed => Self::WorktreeRemoved,
-                    Summary::Added => Self::WorktreeAdded,
-                    Summary::Modified => Self::WorktreeModified,
-                    Summary::TypeChange => Self::TypeChange,
-                    Summary::Renamed => Self::Renamed,
-                    Summary::Copied => Self::Copied,
-                    Summary::IntentToAdd => Self::IntentToAdd,
-                    Summary::Conflict => Self::Conflict,
-                },
-                None => Self::Ignored,
+                Some(summary) => Self::Unstaged(match summary {
+                    Summary::Removed => Status::Removed,
+                    Summary::Added => Status::Added,
+                    Summary::Modified => Status::Modified,
+                    Summary::TypeChange => Status::TypeChange,
+                    Summary::Renamed => Status::Renamed,
+                    Summary::Copied => Status::Copied,
+                    Summary::IntentToAdd => Status::IntentToAdd,
+                    Summary::Conflict => Status::Conflict,
+                }),
+                None => Self::NoChange,
             },
-            gix::status::Item::TreeIndex(change_ref) => match change_ref {
-                ChangeRef::Addition { .. } => Self::IndexAdded,
-                ChangeRef::Deletion { .. } => Self::IndexRemoved,
-                ChangeRef::Modification { .. } => Self::IndexModified,
-                ChangeRef::Rewrite { .. } => Self::IndexModified,
-            },
+            gix::status::Item::TreeIndex(change_ref) => Self::Staged(match change_ref {
+                ChangeRef::Addition { .. } => Status::Added,
+                ChangeRef::Deletion { .. } => Status::Removed,
+                ChangeRef::Modification { .. } => Status::Modified,
+                ChangeRef::Rewrite { .. } => Status::Modified,
+            }),
         }
     }
 }
@@ -359,28 +352,28 @@ impl Tree {
 
 // http://www.calmar.ws/vim/256-xterm-24bit-rgb-color-chart.html
 fn file_label(name: &OsStr, status: &FileStatus) -> String {
-    let style = match status.staged.or(status.unstaged) {
-        Some(Status::WorktreeModified) => Red.normal(),
-        Some(Status::IndexModified) => Red.bold(),
-        Some(Status::WorktreeAdded) => Green.normal(),
-        Some(Status::IndexAdded) => Green.bold(),
-        None if status.ignored => Blue.normal(),
+    let style = match (status.staged, status.unstaged) {
+        (Some(Status::Modified), _) => Red.bold(),
+        (Some(Status::Added), _) => Green.bold(),
+        (None, Some(Status::Modified)) => Red.normal(),
+        (None, Some(Status::Added)) => Green.normal(),
+        (None, None) if status.ignored => Blue.normal(),
         _ => White.normal(),
     };
 
     let modifier_index = match status.staged {
-        Some(Status::IndexModified) => "M",
-        Some(Status::IndexAdded) => "N",
-        Some(Status::IndexRemoved) => "D",
+        Some(Status::Modified) => "M",
+        Some(Status::Added) => "N",
+        Some(Status::Removed) => "D",
         _ => "-",
     };
 
     let modifier_worktree = match status.unstaged {
-        Some(Status::WorktreeModified) => "M",
-        Some(Status::WorktreeAdded) => "N",
+        Some(Status::Modified) => "M",
+        Some(Status::Added) => "N",
         // TODO:
         // Mention "D" in help.
-        Some(Status::WorktreeRemoved) => "D",
+        Some(Status::Removed) => "D",
         _ => "-",
     };
 
@@ -408,11 +401,11 @@ fn walk_entries(repo: &Repository, name: &OsStr, args: &Args) -> Result<Option<N
 
     for item in status.into_iter(Vec::new())? {
         let item = item?;
-        let status = Status::from(&item);
+        let status_update = StatusUpdate::from(&item);
 
-        if args.all || !matches!(status, Status::Ignored) {
+        if args.all || !matches!(status_update, StatusUpdate::NoChange) {
             let path = PathBuf::from(item.location().to_os_str()?);
-            files.entry(path).or_default().add_status(status);
+            files.entry(path).or_default().update_status(status_update);
         }
     }
 
@@ -819,22 +812,28 @@ mod tests {
 
     #[test]
     fn file_label_shows_staged_and_unstaged_changes_in_either_order() {
-        let expected = format!(
-            "{}{} {}",
-            Fixed(244).paint("N"),
-            Fixed(244).paint("M"),
-            Green.bold().paint("5.txt"),
-        );
-
-        for changes in [
-            [Status::IndexAdded, Status::WorktreeModified],
-            [Status::WorktreeModified, Status::IndexAdded],
+        for (staged, unstaged, index_marker, worktree_marker, style) in [
+            (Status::Added, Status::Modified, "N", "M", Green.bold()),
+            (Status::Removed, Status::Added, "D", "N", White.normal()),
         ] {
-            let mut status = FileStatus::default();
-            for change in changes {
-                status.add_status(change);
+            let expected = format!(
+                "{}{} {}",
+                Fixed(244).paint(index_marker),
+                Fixed(244).paint(worktree_marker),
+                style.paint("5.txt"),
+            );
+
+            let staged = StatusUpdate::Staged(staged);
+            let unstaged = StatusUpdate::Unstaged(unstaged);
+
+            for updates in [[staged, unstaged], [unstaged, staged]] {
+                let mut status = FileStatus::default();
+                for update in updates {
+                    status.update_status(update);
+                }
+
+                assert_eq!(file_label(OsStr::new("5.txt"), &status), expected);
             }
-            assert_eq!(file_label(OsStr::new("5.txt"), &status), expected);
         }
     }
 }
