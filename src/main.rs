@@ -2,6 +2,7 @@ use ansi_term::Colour::{Blue, Fixed, Green, Red, White, Yellow};
 use anyhow::{Context, Result};
 use clap::Parser;
 use gix::bstr::{BStr, BString, ByteSlice};
+use gix::dir::walk::EmissionMode;
 use gix::status::Item;
 use gix::{ObjectId, Repository};
 use std::collections::BTreeMap;
@@ -62,7 +63,8 @@ impl FileStatus {
         match status_update {
             StatusUpdate::Staged(status) => self.staged = Some(status),
             StatusUpdate::Unstaged(status) => self.unstaged = Some(status),
-            StatusUpdate::NoChange => self.ignored = true,
+            StatusUpdate::NoChange => {}
+            StatusUpdate::Ignored => self.ignored = true,
         }
     }
 }
@@ -78,6 +80,7 @@ enum StatusUpdate {
     Staged(Status),
     Unstaged(Status),
     NoChange,
+    Ignored,
 }
 
 impl From<&gix::status::Item> for StatusUpdate {
@@ -86,19 +89,26 @@ impl From<&gix::status::Item> for StatusUpdate {
         use gix::status::index_worktree::iter::Summary;
 
         match item {
-            gix::status::Item::IndexWorktree(item) => match item.summary() {
-                Some(summary) => Self::Unstaged(match summary {
-                    Summary::Removed => Status::Removed,
-                    Summary::Added => Status::Added,
-                    Summary::Modified => Status::Modified,
-                    Summary::TypeChange => Status::TypeChange,
-                    Summary::Renamed => Status::Renamed,
-                    Summary::Copied => Status::Copied,
-                    Summary::IntentToAdd => Status::IntentToAdd,
-                    Summary::Conflict => Status::Conflict,
-                }),
-                None => Self::NoChange,
-            },
+            gix::status::Item::IndexWorktree(item) => {
+                if let gix::status::index_worktree::Item::DirectoryContents { entry, .. } = item {
+                    if matches!(entry.status, gix::dir::entry::Status::Ignored(_)) {
+                        return Self::Ignored;
+                    }
+                }
+                match item.summary() {
+                    Some(summary) => Self::Unstaged(match summary {
+                        Summary::Removed => Status::Removed,
+                        Summary::Added => Status::Added,
+                        Summary::Modified => Status::Modified,
+                        Summary::TypeChange => Status::TypeChange,
+                        Summary::Renamed => Status::Renamed,
+                        Summary::Copied => Status::Copied,
+                        Summary::IntentToAdd => Status::IntentToAdd,
+                        Summary::Conflict => Status::Conflict,
+                    }),
+                    None => Self::NoChange,
+                }
+            }
             gix::status::Item::TreeIndex(change_ref) => Self::Staged(match change_ref {
                 ChangeRef::Addition { .. } => Status::Added,
                 ChangeRef::Deletion { .. } => Status::Removed,
@@ -396,17 +406,30 @@ fn walk_repository(repo: &Repository, name: &OsStr, args: &Args) -> Result<Optio
 }
 
 fn walk_entries(repo: &Repository, name: &OsStr, args: &Args) -> Result<Option<Node>> {
-    let status = repo.status(gix::progress::Discard)?;
+    let status = repo
+        .status(gix::progress::Discard)?
+        .dirwalk_options(|mut options| {
+            if args.all {
+                *options.set_emit_ignored(Some(EmissionMode::Matching))
+            } else {
+                options
+            }
+        });
+
     let mut files: BTreeMap<PathBuf, FileStatus> = BTreeMap::new();
 
     for item in status.into_iter(Vec::new())? {
         let item = item?;
         let status_update = StatusUpdate::from(&item);
 
-        if args.all || !matches!(status_update, StatusUpdate::NoChange) {
-            let path = PathBuf::from(item.location().to_os_str()?);
-            files.entry(path).or_default().update_status(status_update);
+        match status_update {
+            StatusUpdate::NoChange => continue,
+            StatusUpdate::Ignored if !args.all => continue,
+            _ => {}
         }
+
+        let path = PathBuf::from(item.location().to_os_str()?);
+        files.entry(path).or_default().update_status(status_update);
     }
 
     let mut root = Tree {
