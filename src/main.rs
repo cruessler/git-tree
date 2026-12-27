@@ -410,7 +410,9 @@ fn walk_entries(repo: &Repository, name: &OsStr, args: &Args) -> Result<Option<N
         .status(gix::progress::Discard)?
         .dirwalk_options(|mut options| {
             if args.all {
-                *options.set_emit_ignored(Some(EmissionMode::Matching))
+                *options
+                    .set_emit_ignored(Some(EmissionMode::Matching))
+                    .set_emit_untracked(EmissionMode::Matching)
             } else {
                 options
             }
