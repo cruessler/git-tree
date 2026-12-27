@@ -35,6 +35,24 @@ mktest!(
 );
 
 #[test]
+fn all_shows_ignored_files_in_linked_checkout() -> gix_testtools::Result {
+    let path = gix_testtools::scripted_fixture_read_only("worktrees_ignored_files.sh")?;
+    let expected = snapbox::file![_: TermSvg];
+
+    for cwd in ["primary", "linked"] {
+        Command::new(snapbox::cmd::cargo_bin!("git-tree"))
+            .current_dir(path.join(cwd))
+            .args(["--worktrees", "--all"])
+            .assert()
+            .success()
+            .stdout_eq(&expected)
+            .stderr_eq("");
+    }
+
+    Ok(())
+}
+
+#[test]
 fn summary_shows_dirty_checkouts_without_line_changes() -> gix_testtools::Result {
     let path = gix_testtools::scripted_fixture_read_only("worktrees_json.sh")?;
 
