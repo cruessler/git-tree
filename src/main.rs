@@ -381,8 +381,6 @@ fn file_label(name: &OsStr, status: &FileStatus) -> String {
     let modifier_worktree = match status.unstaged {
         Some(Status::Modified) => "M",
         Some(Status::Added) => "N",
-        // TODO:
-        // Mention "D" in help.
         Some(Status::Removed) => "D",
         _ => "-",
     };
@@ -689,7 +687,7 @@ fn checkout_is_available(repo: &Repository) -> bool {
 /// are shown in bold.
 ///
 /// A column in front of each file's name indicates changes to the index and
-/// the working tree, respectively (M: modified, N: new).
+/// the working tree, respectively (M: modified, N: new, D: deleted).
 #[command(author, version, about)]
 struct Args {
     /// Include ignored files
